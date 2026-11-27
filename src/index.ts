@@ -13,6 +13,8 @@ import { calendarEventReadTools } from "./tools/calendar/events-read.js";
 import { calendarEventWriteTools } from "./tools/calendar/events-write.js";
 import { calendarAttendeeTools } from "./tools/calendar/attendees.js";
 import { calendarAvailabilityTools } from "./tools/calendar/availability.js";
+import { notesTools } from "./tools/notes/notes.js";
+import { remindersTools } from "./tools/reminders/reminders.js";
 import { log } from "./logging.js";
 
 async function main() {
@@ -34,6 +36,8 @@ async function main() {
     ...calendarEventWriteTools,
     ...calendarAttendeeTools,
     ...calendarAvailabilityTools,
+    ...notesTools,
+    ...remindersTools,
   ]);
 
   const transport = new StdioServerTransport();

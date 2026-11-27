@@ -1,10 +1,10 @@
 # mail-calendar-mcp
 
-A local MCP server giving full read/write control over Apple **Mail.app** and **Calendar.app** on macOS — every account configured in either app (iCloud, Google, Exchange, IMAP, etc.) is exposed uniformly, with no per-provider setup and no GUI/computer-use automation. All automation is done via JXA (`osascript -l JavaScript`) talking to the same AppleScript dictionaries Mail.app/Calendar.app themselves expose.
+A local MCP server giving full read/write control over Apple **Mail.app**, **Calendar.app**, **Notes.app** and **Reminders.app** on macOS — every account configured in any of them (iCloud, Google, Exchange, IMAP, etc.) is exposed uniformly, with no per-provider setup and no GUI/computer-use automation. All automation is done via JXA (`osascript -l JavaScript`) talking to the same AppleScript dictionaries those apps themselves expose.
 
 ## Status
 
-Feature-complete: all of Mail and Calendar's core scriptable surface is implemented, plus computed availability. Every tool below was exercised through the real MCP protocol against a live Mail.app/Calendar.app during development, not just type-checked — several real bugs were found and fixed or explicitly documented as platform limitations in the process (see below).
+Feature-complete: all of Mail, Calendar, Notes and Reminders' core scriptable surface is implemented, plus computed availability. Every tool below was exercised through the real MCP protocol against a live app during development, not just type-checked — several real bugs were found and fixed or explicitly documented as platform limitations in the process (see below).
 
 **Calendar runs on a native EventKit backend by default** (`helper/main.swift`, compiled to `bin/calendar-helper` by `npm run build`). This exists because Calendar.app's AppleScript bridge silently no-ops on several operations. The native backend fixes the confirmed recurring-event-delete and calendar-delete bugs, and adds capabilities AppleScript cannot express at all: per-occurrence vs whole-series edits/deletes (`occurrenceDate` + `span`), stable `calendarId`s, calendar source selection, richer event detail (attendees/alarms/detached-occurrence status), and cross-calendar queries in one call. If the helper binary is missing or lacks Calendar permission, calendar tools fall back to the JXA path automatically (safe even for writes — the permission check runs before any operation). `MCM_CALENDAR_BACKEND=jxa` forces the old path. Mail remains JXA-only: there is no public native API for Mail.app automation.
 
@@ -45,6 +45,28 @@ Feature-complete: all of Mail and Calendar's core scriptable surface is implemen
 | `calendar_remove_attendee` | **Unverified** — implemented but not live-tested |
 | `calendar_get_availability` | Computed locally (not a native Calendar.app feature) from busy intervals across the calendars you specify |
 
+### Notes
+
+| Tool | Notes |
+|---|---|
+| `notes_list_folders` | Accounts and folders with note counts (nested folders included, since `acc.folders()` is already flattened). Folder names repeat across accounts, so folder lookups take both `accountName` and `folderName`; notes are addressed by `id` |
+| `notes_list_notes` | Read-only, newest first, paginated (`limit` default 50, max 500, `hasMore`). Filters: account, folder (`folderName` requires `accountName` — names repeat across accounts), `titleContains` on title or snippet. Scans all accounts when no filter is given (~0.7s for 123 notes via bulk property fetches). Rows carry `isPasswordProtected` so a locked note is not mistaken for an empty one. "Recently Deleted" is a folder like any other, so deleted notes are listed with that `folder` |
+| `notes_get_note` | By `id`; returns the full HTML body plus plaintext |
+| `notes_create_note` | `title` becomes the note's first line (that is how Notes.app derives a note name). `bodyHtml` is Notes' native rich-text HTML |
+| `notes_update_note` | `bodyHtml` **replaces the whole body**, first line included — read first and resend the full content when appending or renaming |
+| `notes_delete_note` | Moves to Recently Deleted (recoverable in the app for 30 days; cannot be restored by script). Deleting a note that is already there purges it permanently; `permanently: true` in the response says which happened |
+
+### Reminders
+
+| Tool | Notes |
+|---|---|
+| `reminders_list_lists` | Lists with total and incomplete counts (totals include completed). List names are not unique across accounts; lookups resolve the first match |
+| `reminders_list_reminders` | Read-only, sorted by due date (undated last). Filters: `completed`, a due-date window (`dueFrom`/`dueTo` are instants — no offset means local time, `Z` means UTC, a bare date means UTC midnight; both inclusive; undated reminders are excluded), `nameContains` on name/notes. `limit` default 100, max 500, `hasMore`. Rows carry the core fields only; completion/created/modified dates come from `reminders_get_reminder` |
+| `reminders_get_reminder` | By `id` |
+| `reminders_create_reminder` | `dueDate` is the due field, `remindMeDate` the notification trigger; either may be omitted. Setting only `dueDate` makes the app report `remindMeDate` equal to it. Priority scale: 0 none, 1 high, 5 medium, 9 low |
+| `reminders_update_reminder` | Same fields plus `completed`. Cannot clear a date (see limitations) |
+| `reminders_delete_reminder` | `[IRREVERSIBLE]`, requires `confirm:true` — Reminders.app has no Recently Deleted list |
+
 ### Cross-cutting
 
 | Tool | Notes |
@@ -67,7 +89,7 @@ Building requires the Xcode Command Line Tools (`swiftc`) for the native calenda
 
 Two separate macOS permissions are involved (both one-time, both per host app — the app that spawns the server, e.g. Claude Desktop or your terminal):
 
-1. **Automation** (Mail + Calendar via JXA): the first JXA call triggers "`<host>` wants to control `Mail`/`Calendar`" — click OK. Re-enable under **System Settings → Privacy & Security → Automation** if ever denied.
+1. **Automation** (Mail + Calendar + Notes + Reminders via JXA): the first JXA call triggers "`<host>` wants to control `Mail`/`Calendar`/`Notes`/`Reminders`" — click OK. Re-enable under **System Settings → Privacy & Security → Automation** if ever denied.
 2. **Calendars — Full Access** (native EventKit backend): the host app needs Full Access under **System Settings → Privacy & Security → Calendars**. Note macOS may silently grant only "Add Events Only" without ever prompting — if `calendar_app_status` reports the helper unauthorized, flip that entry to Full Access manually. Until then, calendar tools transparently fall back to JXA.
 
 If a tool call fails with error code `AUTOMATION_NOT_AUTHORIZED`, these are the settings to check. The ad-hoc code signature on `bin/calendar-helper` changes on every rebuild, which can re-trigger the Calendars grant.
@@ -90,7 +112,10 @@ Creating a draft or sending without specifying `fromAddress` silently uses Mail.
 (Not bugs — confirmed not achievable via AppleScript/JXA, and in most cases no alternative API exists either.)
 
 - **Mail**: creating/editing Mail rules (rules can only invoke a script as an *action*, not be created externally — `mail_list_rules` is read-only by design); mail account creation/credential management.
-- **Calendar**: sending or RSVP-replying to meeting invitations; to-dos (moved entirely to Reminders.app, a separate app/dictionary, out of scope here).
+- **Calendar**: sending or RSVP-replying to meeting invitations. (To-dos live in Reminders.app and are covered by the `reminders_*` tools instead.)
+- **Notes**: moving a note between folders — every JXA `move` form is rejected with "Operation not permitted", and there is no other API. `notes_delete_note` moves the note to Recently Deleted, which cannot be restored by script; deleting a note that already sits there purges it permanently.
+- **Reminders**: clearing a date once set — assigning `null`/`undefined` to `dueDate` either throws a coercion error or lands on the 1904 Apple epoch, so the schema rejects `null` outright; set a new date or clear it in the app.
+- **Performance**: both bridges are charged per Apple event, not per byte (~0.4s per property read on Reminders). That is why listing uses bulk property fetches; per-object reads on large lists can exceed the 15s read timeout.
 
 ## Known confirmed-broken/flaky operations
 
@@ -110,5 +135,6 @@ There's no way to unit-test "did this actually change Mail.app/Calendar.app stat
 1. **Manual checklists** (`test/manual-checklists/`) — the primary verification method, run against dedicated scratch fixtures so destructive-op testing never touches real mail/events:
    - Mail: a `Testing/MCP-Scratch` mailbox on a non-work account, all send-tests target only your own address.
    - Calendar: a local `MCP-Scratch` calendar ("On My Mac", to avoid sync churn).
+   - Notes/Reminders: notes in an `iCloud/Notes` scratch note and reminders in an empty list (`Compra` here), both deleted at the end — see `notes-reminders.md`.
    - One leftover artifact from development still needs manual cleanup: an empty `MCP-Delete-Test` mailbox in iCloud Mail (mailbox deletion via scripting is broken, see above). Two recurring test events stuck in the `MCP-Scratch` calendar — the JXA delete bug's own evidence — are removable via the EventKit backend.
-2. **`npm test`** (vitest) — covers only the Node-side logic that doesn't need live app state: error-code mapping (`test/errors.test.ts`), destructive-tool confirm-gating (`test/register.test.ts`), JSON envelope parsing robustness (`test/jxa-runner.test.ts`), and free/busy gap computation (`test/availability.test.ts`).
+2. **`npm test`** (vitest) — covers only the Node-side logic that doesn't need live app state: error-code mapping (`test/errors.test.ts`), destructive-tool confirm-gating (`test/register.test.ts`), JSON envelope parsing robustness (`test/jxa-runner.test.ts`), free/busy gap computation (`test/availability.test.ts`), and Notes/Reminders tool registration, annotations and date-schema rejection (`test/notes-reminders.test.ts`).

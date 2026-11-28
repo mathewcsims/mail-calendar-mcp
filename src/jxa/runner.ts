@@ -9,7 +9,7 @@ import type { JxaEnvelope } from "./types.js";
 const SCRIPTS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts");
 
 /** App names we know how to activate for the app-not-running retry path. */
-export type AppName = "Mail" | "Calendar";
+export type AppName = "Mail" | "Calendar" | "Notes" | "Reminders";
 
 export interface RunJxaOptions {
   /** App this call targets, used only for the auto-relaunch-and-retry-once path. */

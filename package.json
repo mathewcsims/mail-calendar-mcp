@@ -1,7 +1,7 @@
 {
   "name": "mail-calendar-mcp",
   "version": "0.1.0",
-  "description": "MCP server for full Apple Mail and Apple Calendar control via JXA",
+  "description": "MCP server for Apple Mail, Calendar, Notes and Reminders via JXA",
   "type": "module",
   "private": true,
   "bin": {
